@@ -6,8 +6,10 @@
 
 static parlay::sequence<int> random_array(size_t n, int max) {
   parlay::sequence<int> arr(n);
+  thread_local parlay::random_generator gen(std::random_device{}());
+  std::uniform_int_distribution<int> dis(0, max);
   for (size_t i = 0; i < n; ++i)
-    arr[i] = rand() % max;
+    arr[i] = dis(gen);
   return arr;
 }
 
@@ -17,6 +19,59 @@ static float measure_time(F f) {
   f();
   auto end = std::chrono::high_resolution_clock::now();
   return std::chrono::duration_cast<std::chrono::milliseconds>(end - start).count();
+}
+
+template<typename F>
+static void performance_test(F filler, bool verbose = false) {
+  parlay::sequence<int> arr;
+  parlay::sequence<int> expected;
+  parlay::sequence<int> copy;
+  constexpr int N = 5;
+  float t_ser_sum = 0, t_par_sum = 0, t_ser, t_par;
+
+  if (verbose)
+    std::cout << "Parallel, ms\tSerial, ms\tRatio\n";
+  parlay::execute_with_scheduler(4, [&] {
+    for (int i = 0; i < N; ++i) {
+      arr = filler();
+      expected = arr;
+      std::sort(expected.begin(), expected.end());
+
+      copy = arr;
+      
+      t_par = measure_time([&]() {
+        quicksort<Algorithm::Parallel>(copy.begin(), copy.end());
+      });
+      t_par_sum += t_par;
+      if (verbose)
+        std::cout << t_par << "\t";
+      EXPECT_EQ(copy, expected);
+
+      copy = arr;
+      t_ser = measure_time([&]() {
+        quicksort<Algorithm::Serial>(copy.begin(), copy.end());
+      });
+      t_ser_sum += t_ser;
+      if (verbose)
+        std::cout << t_ser << "\t";
+      EXPECT_EQ(copy, expected);
+
+      auto ratio = t_ser / t_par;
+      if (verbose)
+        std::cout << ratio << "\n";
+    }
+  });
+  if (verbose)
+    std::cout << "\n";
+
+  auto ratio = t_ser_sum / t_par_sum;
+
+  if (verbose) {
+    std::cout << "Average parallel: " << t_par_sum / N << " ms\n";
+    std::cout << "Average serial:   " << t_ser_sum / N << " ms\n";
+    std::cout << "Ratio: " << ratio << "\n";
+  }
+  EXPECT_GE(ratio, 3);
 }
 
 TEST(CorrectnessSerial, BasicTest) {
@@ -57,47 +112,33 @@ TEST(CorrectnessParallel, RandomTest) {
   }
 }
 
-TEST(Performance, PerformanceTest) {
-  parlay::sequence<int> arr;
-  parlay::sequence<int> expected;
-  parlay::sequence<int> copy;
-  constexpr int N = 5;
-  float t_ser_sum = 0, t_par_sum = 0, t_ser, t_par;
+TEST(Performance, BenchmarkTest) {
+  performance_test([](){ return random_array(1e8, 1e8); }, true);
+}
 
-  std::cout << "Parallel, ms\tSerial, ms\tRatio\n";
-  parlay::execute_with_scheduler(4, [&] {
-    for (int i = 0; i < N; ++i) {
-      arr = random_array(1e8, 1e8);
-      expected = arr;
-      std::sort(expected.begin(), expected.end());
-
-      copy = arr;
-      
-      t_par = measure_time([&]() {
-        quicksort<Algorithm::Parallel>(copy.begin(), copy.end());
-      });
-      t_par_sum += t_par;
-      std::cout << t_par << "\t";
-      EXPECT_EQ(copy, expected);
-
-      copy = arr;
-      t_ser = measure_time([&]() {
-        quicksort<Algorithm::Serial>(copy.begin(), copy.end());
-      });
-      t_ser_sum += t_ser;
-      std::cout << t_ser << "\t";
-      EXPECT_EQ(copy, expected);
-
-      auto ratio = t_ser / t_par;
-      std::cout << ratio << "\n";
-    }
+TEST(Performance, SortedTest) {
+  performance_test([](){ 
+      parlay::sequence<int> arr(1e8);
+      for (size_t i = 0; i < arr.size(); ++i)
+        arr[i] = i;
+      return arr;
   });
-  std::cout << "\n";
+}
 
-  auto ratio = t_ser_sum / t_par_sum;
+TEST(Performance, ReverseTest) {
+  performance_test([](){ 
+      parlay::sequence<int> arr(1e8);
+      for (size_t i = 0; i < arr.size(); ++i)
+        arr[i] = 1e8 - i;
+      return arr;
+  });
+}
 
-  std::cout << "Average parallel: " << t_par_sum / N << " ms\n";
-  std::cout << "Average serial:   " << t_ser_sum / N << " ms\n";
-  std::cout << "Ratio: " << ratio << "\n";
-  EXPECT_GE(ratio, 3);
+TEST(Performance, EqualTest) {
+  performance_test([](){ 
+      parlay::sequence<int> arr(1e8);
+      for (size_t i = 0; i < arr.size(); ++i)
+        arr[i] = 42;
+      return arr;
+  });
 }

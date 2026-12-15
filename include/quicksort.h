@@ -1,12 +1,13 @@
 #pragma once
 #include "parlay/parallel.h"
 #include "parlay/random.h"
+#include <random>
 
 enum class Algorithm { Parallel, Serial };
 
 template <Algorithm kind, typename It> 
 void quicksort(It l, It r) {
-  thread_local parlay::random_generator gen;
+  thread_local parlay::random_generator gen(std::random_device{}());
   auto diff = --r - l;
   std::uniform_int_distribution<size_t> dis(0, diff);
   if (diff <= 0) return;
